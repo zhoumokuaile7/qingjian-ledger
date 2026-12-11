@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#F5F7FA" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="清简记账" />
+  <title>清简记账 · 极简手机记账</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 顶部栏 -->
+    <header class="app-header">
+      <div class="header-left">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1 class="app-title" id="headerTitle">清简记账</h1>
+      </div>
+
+      <div class="month-switcher" role="group" aria-label="切换月份">
+        <button class="icon-btn-sm" id="prevMonthBtn" aria-label="上个月" title="上个月">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <button class="month-label-btn" id="monthLabelBtn" title="点击回到本月">2026年12月</button>
+        <button class="icon-btn-sm" id="nextMonthBtn" aria-label="下个月" title="下个月">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+      </div>
+
+      <div class="header-right">
+        <button class="icon-btn-sm" id="searchToggleBtn" aria-label="搜索账单" title="搜索账单">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 搜索栏（默认隐藏，点击搜索图标展开） -->
+    <div class="search-bar-wrap" id="searchBarWrap" hidden>
+      <div class="search-input-box">
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="search" id="searchInput" placeholder="搜索备注或分类，如：咖啡、餐饮..." autocomplete="off" />
+        <button class="clear-search-btn" id="clearSearchBtn" hidden aria-label="清除搜索">&times;</button>
+      </div>
+    </div>
+
+    <!-- 主内容滚动区域 -->
+    <main class="app-main" id="appMain">
+      <!-- 视图 1：明细 -->
+      <section class="view-section active" id="view-home" aria-label="账单明细">
+        <!-- 月度概览卡片 -->
+        <div class="summary-card">
+          <div class="summary-top">
+            <div>
+              <div class="summary-label">本月支出 (元)</div>
+              <div class="summary-main-amount" id="homeExpenseTotal">0.00</div>
+            </div>
+            <div class="summary-badge" id="homeBalanceBadge">结余 ¥0.00</div>
+          </div>
+
+          <div class="summary-metrics">
+            <div class="metric-item">
+              <span class="metric-label">本月收入</span>
+              <span class="metric-value income" id="homeIncomeTotal">¥0.00</span>
+            </div>
+            <div class="metric-divider"></div>
+            <div class="metric-item">
+              <span class="metric-label">日均支出</span>
+              <span class="metric-value" id="homeDailyAvg">¥0.00</span>
+            </div>
+            <div class="metric-divider"></div>
+            <div class="metric-item">
+              <span class="metric-label">记账笔数</span>
+              <span class="metric-value" id="homeTxCount">0 笔</span>
+            </div>
+          </div>
+
+          <!-- 预算快捷进度条 -->
+          <div class="mini-budget-bar" id="homeBudgetPreview" role="button" tabindex="0" title="点击管理预算">
+            <div class="mini-budget-head">
+              <span class="mini-budget-title" id="homeBudgetLabel">月度预算</span>
+              <span class="mini-budget-status" id="homeBudgetStatus">未设置</span>
+            </div>
+            <div class="progress-track sm">
+              <div class="progress-fill" id="homeBudgetFill" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 快捷筛选标签 -->
+        <div class="filter-chips" id="homeFilterChips">
+          <button class="chip active" data-filter="all">全部</button>
+          <button class="chip" data-filter="expense">支出</button>
+          <button class="chip" data-filter="income">收入</button>
+        </div>
+
+        <!-- 账单日期分组列表 -->
+        <div class="tx-groups" id="txListContainer"></div>
+      </section>
+
+      <!-- 视图 2：统计报表 -->
+      <section class="view-section" id="view-stats" aria-label="统计报表">
+        <div class="stats-controls">
+          <div class="segmented-control" id="statsTypeToggle">
+            <button class="seg-btn active" data-type="expense">支出统计</button>
+            <button class="seg-btn" data-type="income">收入统计</button>
+          </div>
+          <div class="segmented-control compact" id="statsPeriodToggle">
+            <button class="seg-btn active" data-period="month">按月</button>
+            <button class="seg-btn" data-period="year">按年</button>
+          </div>
+        </div>
+
+        <!-- 统计摘要 -->
+        <div class="card stats-overview-card">
+          <div class="stats-overview-row">
+            <div>
+              <div class="muted-label" id="statsTotalLabel">本月总支出</div>
+              <div class="stats-big-num" id="statsTotalValue">¥0.00</div>
+            </div>
+            <div class="stats-sub-col">
+              <div class="stats-sub-item">
+                <span class="muted-label" id="statsAvgLabel">日均</span>
+                <strong id="statsAvgValue">¥0.00</strong>
+              </div>
+              <div class="stats-sub-item">
+                <span class="muted-label">笔数</span>
+                <strong id="statsCountValue">0 笔</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 趋势图表卡片 -->
+        <div class="card chart-card">
+          <div class="card-header">
+            <h2 class="card-title" id="trendChartTitle">每日支出趋势</h2>
+            <span class="chart-hint" id="trendChartHint">点击柱条查看金额</span>
+          </div>
+          <div class="trend-chart-wrap" id="trendChartWrap"></div>
+        </div>
+
+        <!-- 分类占比环形图 -->
+        <div class="card chart-card">
+          <div class="card-header">
+            <h2 class="card-title" id="donutChartTitle">支出分类占比</h2>
+            <span class="chart-hint" id="donutChartHint">点击分类高亮</span>
+          </div>
+          <div class="donut-layout" id="donutChartWrap"></div>
+        </div>
+
+        <!-- 分类排行榜 -->
+        <div class="card rank-card">
+          <div class="card-header">
+            <h2 class="card-title">分类排行</h2>
+          </div>
+          <div class="rank-list" id="categoryRankList"></div>
+        </div>
+      </section>
+
+      <!-- 视图 3：预算与管理 -->
+      <section class="view-section" id="view-budget" aria-label="预算管理">
+        <!-- 月度总预算大卡片 -->
+        <div class="card budget-hero-card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">月度总预算</h2>
+              <p class="card-subtitle" id="budgetMonthSub">2026年12月支出控制</p>
+            </div>
+            <button class="btn-soft-primary" id="editTotalBudgetBtn">设置预算</button>
+          </div>
+
+          <div class="budget-hero-body" id="budgetHeroBody">
+            <!-- 动态渲染 -->
+          </div>
+        </div>
+
+        <!-- 分类预算列表 -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">分类预算</h2>
+              <p class="card-subtitle">为高频消费设定上限，超支自动预警</p>
+            </div>
+          </div>
+          <div class="category-budget-list" id="categoryBudgetList"></div>
+        </div>
+
+        <!-- 数据管理与小工具 -->
+        <div class="card data-tools-card">
+          <div class="card-header">
+            <h2 class="card-title">数据与备份</h2>
+            <span class="badge-muted">本地离线存储</span>
+          </div>
+          <div class="data-actions-grid">
+            <button class="data-action-btn" id="exportCsvBtn">
+              <span class="data-action-icon">📊</span>
+              <span class="data-action-text">导出 CSV 表格</span>
+            </button>
+            <button class="data-action-btn" id="exportJsonBtn">
+              <span class="data-action-icon">💾</span>
+              <span class="data-action-text">备份 JSON</span>
+            </button>
+            <button class="data-action-btn" id="importJsonBtn">
+              <span class="data-action-icon">📥</span>
+              <span class="data-action-text">恢复备份</span>
+            </button>
+            <button class="data-action-btn danger-soft" id="clearDataBtn">
+              <span class="data-action-icon">🧹</span>
+              <span class="data-action-text">清空 / 重置</span>
+            </button>
+          </div>
+          <input type="file" id="importFileInput" accept=".json,application/json" hidden />
+        </div>
+      </section>
+    </main>
+
+    <!-- 底部导航栏 + 居中记一笔悬浮按钮 -->
+    <nav class="bottom-nav" aria-label="主导航">
+      <button class="nav-item active" data-view="home">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        <span>明细</span>
+      </button>
+
+      <button class="nav-item" data-view="stats">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
+        <span>统计</span>
+      </button>
+
+      <div class="nav-fab-slot">
+        <button class="fab-add-btn" id="openAddSheetBtn" aria-label="记一笔" title="记一笔">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+      </div>
+
+      <button class="nav-item" data-view="budget">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+        <span>预算</span>
+      </button>
+
+      <button class="nav-item" id="quickTodayBtn" title="快速回到本月明细">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <span>本月</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- 记一笔 / 编辑账单 底部抽屉 -->
+  <div class="sheet-backdrop" id="txSheetBackdrop" hidden>
+    <div class="bottom-sheet" id="txSheet" role="dialog" aria-modal="true" aria-labelledby="txSheetTitle">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <div class="segmented-control compact" id="sheetTypeToggle">
+          <button class="seg-btn active" data-type="expense">支出</button>
+          <button class="seg-btn" data-type="income">收入</button>
+        </div>
+        <h2 class="sr-only" id="txSheetTitle">记一笔</h2>
+        <div class="sheet-header-actions">
+          <button class="btn-text-danger" id="sheetDeleteBtn" hidden>删除</button>
+          <button class="icon-btn-sm" id="closeTxSheetBtn" aria-label="关闭">&times;</button>
+        </div>
+      </div>
+
+      <!-- 金额显示条 -->
+      <div class="amount-display-bar">
+        <div class="amount-selected-cat" id="sheetSelectedCat">
+          <span class="cat-dot-icon" id="sheetSelectedIcon">🍜</span>
+          <span id="sheetSelectedName">餐饮</span>
+        </div>
+        <div class="amount-readout-wrap">
+          <span class="currency-sign">¥</span>
+          <span class="amount-readout" id="amountReadout">0</span>
+        </div>
+      </div>
+
+      <!-- 分类图标网格 -->
+      <div class="category-grid" id="sheetCategoryGrid"></div>
+
+      <!-- 备注与日期 -->
+      <div class="meta-input-row">
+        <label class="date-pill">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          <input type="date" id="txDateInput" />
+        </label>
+        <input type="text" class="note-input" id="txNoteInput" placeholder="添加备注（选填）" maxlength="40" />
+      </div>
+
+      <!-- 内置数字计算键盘 -->
+      <div class="keypad" id="calcKeypad">
+        <button type="button" class="key-btn" data-key="7">7</button>
+        <button type="button" class="key-btn" data-key="8">8</button>
+        <button type="button" class="key-btn" data-key="9">9</button>
+        <button type="button" class="key-btn key-op" data-key="backspace" aria-label="退格">⌫</button>
+
+        <button type="button" class="key-btn" data-key="4">4</button>
+        <button type="button" class="key-btn" data-key="5">5</button>
+        <button type="button" class="key-btn" data-key="6">6</button>
+        <button type="button" class="key-btn key-op" data-key="+">+</button>
+
+        <button type="button" class="key-btn" data-key="1">1</button>
+        <button type="button" class="key-btn" data-key="2">2</button>
+        <button type="button" class="key-btn" data-key="3">3</button>
+        <button type="button" class="key-btn key-op" data-key="-">−</button>
+
+        <button type="button" class="key-btn" data-key=".">.</button>
+        <button type="button" class="key-btn" data-key="0">0</button>
+        <button type="button" class="key-btn key-op" data-key="clear">C</button>
+        <button type="button" class="key-btn key-submit" id="keypadSubmitBtn" data-key="submit">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 通用弹窗：设置预算 / 清空确认 -->
+  <div class="modal-backdrop" id="budgetModalBackdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="budgetModalTitle">
+      <div class="modal-header">
+        <h3 id="budgetModalTitle">设置月度总预算</h3>
+        <button class="icon-btn-sm" id="closeBudgetModalBtn" aria-label="关闭">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc" id="budgetModalDesc">设置本月预算金额，系统将实时追踪进度并在达到 80% 和超支时提醒。</p>
+        <div class="modal-input-group">
+          <span class="modal-currency">¥</span>
+          <input type="number" id="budgetAmountInput" min="0" step="0.01" placeholder="输入金额，留空或 0 表示取消预算" inputmode="decimal" />
+        </div>
+        <div class="quick-budget-presets" id="budgetPresets">
+          <button type="button" class="preset-btn" data-val="2000">¥2,000</button>
+          <button type="button" class="preset-btn" data-val="3000">¥3,000</button>
+          <button type="button" class="preset-btn" data-val="5000">¥5,000</button>
+          <button type="button" class="preset-btn" data-val="8000">¥8,000</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-secondary" id="clearBudgetBtn">取消此预算</button>
+        <button type="button" class="btn-primary" id="saveBudgetBtn">确认保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 数据重置弹窗 -->
+  <div class="modal-backdrop" id="resetModalBackdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="resetModalTitle">
+      <div class="modal-header">
+        <h3 id="resetModalTitle">数据管理</h3>
+        <button class="icon-btn-sm" id="closeResetModalBtn" aria-label="关闭">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">你可以恢复默认示例账单来体验图表与预算，或彻底清空所有账单从零开始记账。</p>
+      </div>
+      <div class="modal-footer stack">
+        <button type="button" class="btn-secondary" id="loadDemoDataBtn">恢复示例数据</button>
+        <button type="button" class="btn-danger" id="wipeAllDataBtn">清空全部账单与预算</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 轻提示 Toast -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
