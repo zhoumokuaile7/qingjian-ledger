@@ -18,7 +18,7 @@
     <!-- 顶部栏 -->
     <header class="app-header">
       <div class="header-left">
-        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand-dot" id="syncStatusDot" aria-hidden="true" title="云端已同步"></span>
         <h1 class="app-title" id="headerTitle">清简记账</h1>
       </div>
 
@@ -35,6 +35,9 @@
       <div class="header-right">
         <button class="icon-btn-sm" id="searchToggleBtn" aria-label="搜索账单" title="搜索账单">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </button>
+        <button class="account-avatar-btn" id="accountBtn" aria-label="账户与同步" title="账户与云端同步">
+          <span id="accountAvatarText">我</span>
         </button>
       </div>
     </header>
@@ -193,8 +196,8 @@
         <!-- 数据管理与小工具 -->
         <div class="card data-tools-card">
           <div class="card-header">
-            <h2 class="card-title">数据与备份</h2>
-            <span class="badge-muted">本地离线存储</span>
+            <h2 class="card-title">云端数据与备份</h2>
+            <span class="badge-cloud" id="cloudSyncBadge">☁️ 实时云端同步</span>
           </div>
           <div class="data-actions-grid">
             <button class="data-action-btn" id="exportCsvBtn">
@@ -211,7 +214,7 @@
             </button>
             <button class="data-action-btn danger-soft" id="clearDataBtn">
               <span class="data-action-icon">🧹</span>
-              <span class="data-action-text">清空 / 重置</span>
+              <span class="data-action-text">清空 / 示例</span>
             </button>
           </div>
           <input type="file" id="importFileInput" accept=".json,application/json" hidden />
@@ -247,6 +250,37 @@
         <span>本月</span>
       </button>
     </nav>
+
+    <!-- 独立账户登录 / 注册门禁层 -->
+    <div class="auth-gate" id="authGate">
+      <div class="auth-card">
+        <div class="auth-brand">
+          <img src="./icon.svg" alt="清简记账" class="auth-logo" />
+          <h2 class="auth-title">清简记账</h2>
+          <p class="auth-subtitle">每个账户独立账本 · 修改即时同步云端</p>
+        </div>
+
+        <div class="segmented-control auth-tabs" id="authModeToggle">
+          <button type="button" class="seg-btn active" data-mode="login">登录账号</button>
+          <button type="button" class="seg-btn" data-mode="register">注册新账号</button>
+        </div>
+
+        <form id="authForm" class="auth-form">
+          <div class="auth-field">
+            <label for="authEmail">邮箱账号</label>
+            <input type="email" id="authEmail" required autocomplete="email" placeholder="请输入邮箱，例如 name@example.com" />
+          </div>
+          <div class="auth-field">
+            <label for="authPassword">密码</label>
+            <input type="password" id="authPassword" required minlength="6" autocomplete="current-password" placeholder="请输入至少 6 位密码" />
+          </div>
+          <div class="auth-msg" id="authMessage" hidden></div>
+          <button type="submit" class="btn-primary auth-submit-btn" id="authSubmitBtn">立即登录</button>
+        </form>
+
+        <p class="auth-footnote">数据经行级安全加密隔离，仅当前登录账户可见</p>
+      </div>
+    </div>
   </div>
 
   <!-- 记一笔 / 编辑账单 底部抽屉 -->
@@ -314,7 +348,31 @@
     </div>
   </div>
 
-  <!-- 通用弹窗：设置预算 / 清空确认 -->
+  <!-- 账户中心弹窗 -->
+  <div class="modal-backdrop" id="accountModalBackdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="accountModalTitle">
+      <div class="modal-header">
+        <h3 id="accountModalTitle">当前账户</h3>
+        <button class="icon-btn-sm" id="closeAccountModalBtn" aria-label="关闭">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="account-info-box">
+          <div class="account-avatar-lg" id="accountModalAvatar">我</div>
+          <div class="account-meta">
+            <div class="account-email" id="accountModalEmail">未登录</div>
+            <div class="account-sync-line" id="accountSyncText">☁️ 云端数据库已连接</div>
+          </div>
+        </div>
+        <p class="modal-desc">所有账单与预算修改都会实时写入你的专属云端数据库，退出后可随时切换其他账户独立使用。</p>
+      </div>
+      <div class="modal-footer stack">
+        <button type="button" class="btn-secondary" id="manualSyncBtn">立即从云端刷新</button>
+        <button type="button" class="btn-danger" id="logoutBtn">退出登录 / 切换账号</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 通用弹窗：设置预算 -->
   <div class="modal-backdrop" id="budgetModalBackdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="budgetModalTitle">
       <div class="modal-header">
@@ -345,15 +403,15 @@
   <div class="modal-backdrop" id="resetModalBackdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="resetModalTitle">
       <div class="modal-header">
-        <h3 id="resetModalTitle">数据管理</h3>
+        <h3 id="resetModalTitle">云端数据管理</h3>
         <button class="icon-btn-sm" id="closeResetModalBtn" aria-label="关闭">&times;</button>
       </div>
       <div class="modal-body">
-        <p class="modal-desc">你可以恢复默认示例账单来体验图表与预算，或彻底清空所有账单从零开始记账。</p>
+        <p class="modal-desc">你可以为当前账户载入示例账单体验图表，或彻底清空当前账户在云端的所有账单与预算。</p>
       </div>
       <div class="modal-footer stack">
-        <button type="button" class="btn-secondary" id="loadDemoDataBtn">恢复示例数据</button>
-        <button type="button" class="btn-danger" id="wipeAllDataBtn">清空全部账单与预算</button>
+        <button type="button" class="btn-secondary" id="loadDemoDataBtn">写入示例数据到当前账户</button>
+        <button type="button" class="btn-danger" id="wipeAllDataBtn">清空当前账户全部云端数据</button>
       </div>
     </div>
   </div>
@@ -361,6 +419,7 @@
   <!-- 轻提示 Toast -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

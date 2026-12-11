@@ -1,7 +1,16 @@
 (() => {
   'use strict';
 
-  const STORAGE_KEY = 'qingjian_ledger_v1';
+  const SUPABASE_URL = 'https://kgvqjulflnfgbjgaldtg.supabase.co';
+  const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_jFh5XNkAIQo3Tjd6NQ5Bgw_0g5-sHek';
+
+  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true
+    }
+  });
 
   const CATEGORIES = {
     expense: [
@@ -32,9 +41,14 @@
 
   const todayDate = new Date();
   const state = {
+    user: null,
+    authMode: 'login', // 'login' | 'register'
+    syncState: 'idle', // 'idle' | 'syncing' | 'error'
+    lastSyncAt: null,
+    realtimeChannel: null,
     view: 'home',
     year: todayDate.getFullYear(),
-    month: todayDate.getMonth() + 1, // 1-12
+    month: todayDate.getMonth() + 1,
     homeFilter: 'all',
     searchQuery: '',
     statsType: 'expense',
@@ -52,12 +66,12 @@
       editingId: null,
       type: 'expense',
       categoryId: 'food',
-      expr: '0'
+      expr: '0',
+      saving: false
     },
-    budgetModalTarget: 'total' // 'total' or categoryId
+    budgetModalTarget: 'total'
   };
 
-  // DOM 快捷获取
   const $ = (id) => document.getElementById(id);
 
   // 工具函数
@@ -83,8 +97,12 @@
     return new Date(year, month, 0).getDate();
   }
 
-  function genId() {
-    return 'tx_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
   let toastTimer = null;
@@ -93,90 +111,229 @@
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 2100);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2300);
   }
 
-  // 生成贴合当前日期的初始演示数据
-  function createDemoData() {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = now.getMonth() + 1;
-    const d = now.getDate();
+  function setSyncState(status, labelText) {
+    state.syncState = status;
+    const dot = $('syncStatusDot');
+    const syncText = $('accountSyncText');
+    dot.classList.remove('syncing', 'error');
+    if (status === 'syncing') {
+      dot.classList.add('syncing');
+      dot.title = '正在同步云端数据库...';
+      if (syncText) syncText.textContent = '🔄 正在同步云端数据库...';
+    } else if (status === 'error') {
+      dot.classList.add('error');
+      dot.title = '云端同步异常';
+      if (syncText) syncText.textContent = `⚠️ ${labelText || '云端同步异常，请重试'}`;
+    } else {
+      state.lastSyncAt = new Date();
+      const t = `${pad2(state.lastSyncAt.getHours())}:${pad2(state.lastSyncAt.getMinutes())}:${pad2(state.lastSyncAt.getSeconds())}`;
+      dot.title = `云端已同步 (${t})`;
+      if (syncText) syncText.textContent = `☁️ 云端已同步 · ${t}`;
+    }
+  }
 
-    const clampDay = (offset) => {
-      const target = Math.max(1, d - offset);
-      return `${y}-${pad2(m)}-${pad2(target)}`;
-    };
-
-    const prevDate = new Date(y, m - 2, 15);
-    const py = prevDate.getFullYear();
-    const pm = prevDate.getMonth() + 1;
-    const prevDay = (day) => `${py}-${pad2(pm)}-${pad2(Math.min(day, getDaysInMonth(py, pm)))}`;
-
+  function mapDbRowToTx(row) {
     return {
-      transactions: [
-        { id: genId(), type: 'expense', categoryId: 'food', amount: 36.5, date: clampDay(0), note: '工作日午餐轻食沙拉' },
-        { id: genId(), type: 'expense', categoryId: 'transport', amount: 6.0, date: clampDay(0), note: '地铁通勤往返' },
-        { id: genId(), type: 'expense', categoryId: 'food', amount: 18.0, date: clampDay(1), note: '美式咖啡' },
-        { id: genId(), type: 'expense', categoryId: 'shopping', amount: 199.0, date: clampDay(1), note: '无线鼠标与鼠标垫' },
-        { id: genId(), type: 'income', categoryId: 'salary', amount: 12500.0, date: clampDay(2), note: '本月薪资入账' },
-        { id: genId(), type: 'expense', categoryId: 'housing', amount: 2200.0, date: clampDay(2), note: '房租与物业费' },
-        { id: genId(), type: 'expense', categoryId: 'daily', amount: 68.8, date: clampDay(3), note: '超市采购水果日用品' },
-        { id: genId(), type: 'expense', categoryId: 'entertainment', amount: 98.0, date: clampDay(4), note: '周末电影票两张' },
-        { id: genId(), type: 'expense', categoryId: 'food', amount: 156.0, date: clampDay(4), note: '朋友聚餐火锅' },
-        { id: genId(), type: 'income', categoryId: 'invest', amount: 235.4, date: clampDay(5), note: '稳健理财收益' },
-        { id: genId(), type: 'expense', categoryId: 'study', amount: 79.0, date: clampDay(6), note: '电子书与课程资料' },
-        { id: genId(), type: 'expense', categoryId: 'clothing', amount: 289.0, date: clampDay(8), note: '冬季保暖针织衫' },
-        // 上月示例数据，用于年度趋势对比
-        { id: genId(), type: 'income', categoryId: 'salary', amount: 12500.0, date: prevDay(5), note: '上月工资' },
-        { id: genId(), type: 'expense', categoryId: 'housing', amount: 2200.0, date: prevDay(6), note: '房租' },
-        { id: genId(), type: 'expense', categoryId: 'food', amount: 980.0, date: prevDay(12), note: '餐饮消费汇总' },
-        { id: genId(), type: 'expense', categoryId: 'shopping', amount: 460.0, date: prevDay(18), note: '日常购物' }
-      ],
-      budgets: {
-        total: 4500,
-        categories: {
-          food: 1000,
-          shopping: 600,
-          entertainment: 300,
-          transport: 200
-        }
-      }
+      id: row.id,
+      type: row.type,
+      categoryId: row.category_id,
+      amount: Number(row.amount),
+      date: row.tx_date,
+      note: row.note || '',
+      createdAt: row.created_at || ''
     };
   }
 
-  function loadData() {
+  function translateAuthError(err) {
+    const msg = (err && err.message ? err.message : '').toLowerCase();
+    if (msg.includes('invalid login credentials')) return '邮箱或密码错误，请检查后重试';
+    if (msg.includes('email not confirmed')) return '该邮箱尚未验证，请先前往邮箱点击确认链接后再登录';
+    if (msg.includes('user already registered')) return '该邮箱已注册，请直接切换到「登录账号」';
+    if (msg.includes('password should be at least')) return '密码长度至少需要 6 位';
+    if (msg.includes('rate limit')) return '操作过于频繁，请稍后再试';
+    return err?.message || '操作失败，请检查网络后重试';
+  }
+
+  // ===================== 云端数据读写 =====================
+  async function loadUserData(silent = false) {
+    if (!state.user) return;
+    setSyncState('syncing');
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.transactions)) {
-          state.data = {
-            transactions: parsed.transactions,
-            budgets: {
-              total: Number(parsed.budgets?.total) || 0,
-              categories: parsed.budgets?.categories || {}
-            }
-          };
-          return;
+      const [txRes, budgetRes] = await Promise.all([
+        sb
+          .from('transactions')
+          .select('id, type, category_id, amount, tx_date, note, created_at')
+          .eq('user_id', state.user.id)
+          .order('tx_date', { ascending: false })
+          .order('created_at', { ascending: false }),
+        sb
+          .from('user_budgets')
+          .select('total_budget, category_budgets')
+          .eq('user_id', state.user.id)
+          .maybeSingle()
+      ]);
+
+      if (txRes.error) throw txRes.error;
+      if (budgetRes.error) throw budgetRes.error;
+
+      state.data.transactions = (txRes.data || []).map(mapDbRowToTx);
+      state.data.budgets = {
+        total: Number(budgetRes.data?.total_budget) || 0,
+        categories: budgetRes.data?.category_budgets || {}
+      };
+
+      setSyncState('idle');
+      renderAll();
+      if (!silent) showToast('已同步最新云端数据');
+    } catch (err) {
+      console.error('加载云端数据失败:', err);
+      setSyncState('error', err.message);
+      showToast('云端同步失败：' + (err.message || '请稍后重试'));
+    }
+  }
+
+  function subscribeRealtime() {
+    unsubscribeRealtime();
+    if (!state.user) return;
+    const uid = state.user.id;
+    state.realtimeChannel = sb
+      .channel(`ledger-user-${uid}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'transactions', filter: `user_id=eq.${uid}` },
+        () => {
+          loadUserData(true);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'user_budgets', filter: `user_id=eq.${uid}` },
+        () => {
+          loadUserData(true);
+        }
+      )
+      .subscribe();
+  }
+
+  function unsubscribeRealtime() {
+    if (state.realtimeChannel) {
+      sb.removeChannel(state.realtimeChannel);
+      state.realtimeChannel = null;
+    }
+  }
+
+  // ===================== 账户会话管理 =====================
+  function updateAccountUI() {
+    const gate = $('authGate');
+    if (!state.user) {
+      gate.hidden = false;
+      $('accountAvatarText').textContent = '我';
+      $('accountModalAvatar').textContent = '我';
+      $('accountModalEmail').textContent = '未登录';
+      return;
+    }
+    gate.hidden = true;
+    const email = state.user.email || '用户';
+    const initial = email.trim().charAt(0).toUpperCase() || '我';
+    $('accountAvatarText').textContent = initial;
+    $('accountModalAvatar').textContent = initial;
+    $('accountModalEmail').textContent = email;
+  }
+
+  async function handleUserSignedIn(user) {
+    const switchedUser = !state.user || state.user.id !== user.id;
+    state.user = user;
+    updateAccountUI();
+    if (switchedUser) {
+      state.data = { transactions: [], budgets: { total: 0, categories: {} } };
+      renderAll();
+      await loadUserData(true);
+      subscribeRealtime();
+    }
+  }
+
+  function handleUserSignedOut() {
+    unsubscribeRealtime();
+    state.user = null;
+    state.data = { transactions: [], budgets: { total: 0, categories: {} } };
+    $('accountModalBackdrop').hidden = true;
+    closeTxSheet();
+    updateAccountUI();
+    renderAll();
+  }
+
+  async function initAuth() {
+    const { data, error } = await sb.auth.getSession();
+    if (!error && data?.session?.user) {
+      await handleUserSignedIn(data.session.user);
+    } else {
+      handleUserSignedOut();
+    }
+
+    sb.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        handleUserSignedIn(session.user);
+      } else {
+        handleUserSignedOut();
+      }
+    });
+  }
+
+  function showAuthMsg(text, type = 'error') {
+    const el = $('authMessage');
+    el.textContent = text;
+    el.className = `auth-msg ${type}`;
+    el.hidden = false;
+  }
+
+  function hideAuthMsg() {
+    $('authMessage').hidden = true;
+  }
+
+  async function handleAuthSubmit(e) {
+    e.preventDefault();
+    hideAuthMsg();
+    const email = $('authEmail').value.trim();
+    const password = $('authPassword').value;
+    if (!email || password.length < 6) {
+      showAuthMsg('请输入有效的邮箱与至少 6 位密码');
+      return;
+    }
+
+    const submitBtn = $('authSubmitBtn');
+    submitBtn.disabled = true;
+    submitBtn.textContent = state.authMode === 'login' ? '正在登录...' : '正在注册...';
+
+    try {
+      if (state.authMode === 'login') {
+        const { data, error } = await sb.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+        if (data?.user) {
+          await handleUserSignedIn(data.user);
+          showToast('登录成功，已同步云端账本');
+        }
+      } else {
+        const { data, error } = await sb.auth.signUp({ email, password });
+        if (error) throw error;
+        if (data?.session?.user) {
+          await handleUserSignedIn(data.session.user);
+          showToast('注册并登录成功');
+        } else {
+          showAuthMsg('注册成功！请前往你的邮箱点击确认链接，然后返回登录。', 'success');
         }
       }
     } catch (err) {
-      console.warn('读取本地数据失败，使用默认数据', err);
-    }
-    state.data = createDemoData();
-    saveData();
-  }
-
-  function saveData() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.data));
-    } catch (err) {
-      console.warn('保存数据失败', err);
+      showAuthMsg(translateAuthError(err), 'error');
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = state.authMode === 'login' ? '立即登录' : '注册并进入';
     }
   }
 
-  // 按当前年月过滤账单
+  // ===================== 数据过滤 =====================
   function getMonthTransactions(year = state.year, month = state.month) {
     const prefix = `${year}-${pad2(month)}-`;
     return state.data.transactions.filter((t) => t.date && t.date.startsWith(prefix));
@@ -199,7 +356,7 @@
     $('monthLabelBtn').textContent = `${state.year}年${state.month}月`;
     const titles = { home: '清简记账', stats: '统计报表', budget: '预算管理' };
     $('headerTitle').textContent = titles[state.view] || '清简记账';
-    $('searchToggleBtn').style.visibility = state.view === 'home' ? 'visible' : 'hidden';
+    $('searchToggleBtn').style.display = state.view === 'home' ? 'inline-flex' : 'none';
     if (state.view !== 'home') {
       $('searchBarWrap').hidden = true;
     }
@@ -258,7 +415,6 @@
       statusEl.textContent = '点击设置预算 →';
     }
 
-    // 筛选账单
     let filtered = monthTx;
     if (state.homeFilter !== 'all') {
       filtered = filtered.filter((t) => t.type === state.homeFilter);
@@ -281,17 +437,16 @@
         <div class="empty-state">
           <div class="empty-icon">${q ? '🔍' : '🍃'}</div>
           <div class="empty-title">${q ? '没有找到匹配的账单' : '本月还没有记账记录'}</div>
-          <div class="empty-desc">${q ? '换个关键词试试看' : '点击底部中间「+」按钮，轻松记下第一笔'}</div>
+          <div class="empty-desc">${q ? '换个关键词试试看' : '点击底部中间「+」记下第一笔，数据将实时同步到你的专属云端数据库'}</div>
         </div>
       `;
       return;
     }
 
-    // 按日期分组降序排列
     const groupMap = new Map();
     const sorted = [...filtered].sort((a, b) => {
       if (a.date !== b.date) return b.date.localeCompare(a.date);
-      return b.id.localeCompare(a.id);
+      return (b.createdAt || '').localeCompare(a.createdAt || '');
     });
 
     for (const tx of sorted) {
@@ -352,14 +507,6 @@
       `;
     }
     container.innerHTML = html;
-  }
-
-  function escapeHtml(str) {
-    return str
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
   }
 
   // ===================== 视图 2：统计报表 =====================
@@ -490,7 +637,6 @@
       return;
     }
 
-    // 汇总分类
     const map = new Map();
     for (const tx of list) {
       const prev = map.get(tx.categoryId) || { categoryId: tx.categoryId, amount: 0, count: 0 };
@@ -509,7 +655,6 @@
 
     const activeItem = items.find((i) => i.categoryId === state.selectedDonutCat) || null;
 
-    // 绘制 SVG 环形图
     const size = 186;
     const cx = size / 2;
     const cy = size / 2;
@@ -579,7 +724,6 @@
       <div class="donut-legend">${legendHtml}</div>
     `;
 
-    // 排行榜
     rankList.innerHTML = items
       .map(
         (item) => `
@@ -666,7 +810,6 @@
       `;
     }
 
-    // 分类预算列表
     const spentByCat = {};
     for (const tx of monthExpTx) {
       spentByCat[tx.categoryId] = (spentByCat[tx.categoryId] || 0) + tx.amount;
@@ -724,8 +867,9 @@
       .join('');
   }
 
-  // ===================== 记一笔 / 编辑抽屉 =====================
+  // ===================== 记一笔 / 编辑抽屉（实时写入云端） =====================
   function openTxSheet(editingTx = null) {
+    if (!state.user) return;
     if (editingTx) {
       state.sheet.editingId = editingTx.id;
       state.sheet.type = editingTx.type;
@@ -739,7 +883,6 @@
       state.sheet.type = 'expense';
       state.sheet.categoryId = CATEGORIES.expense[0].id;
       state.sheet.expr = '0';
-      // 如果当前浏览的是本月则默认今天，否则默认该月1日
       const isCurrentMonth =
         state.year === todayDate.getFullYear() && state.month === todayDate.getMonth() + 1;
       $('txDateInput').value = isCurrentMonth
@@ -758,12 +901,10 @@
   }
 
   function syncSheetUI() {
-    // 切换按钮高亮
     $('sheetTypeToggle')
       .querySelectorAll('.seg-btn')
       .forEach((btn) => btn.classList.toggle('active', btn.dataset.type === state.sheet.type));
 
-    // 分类网格
     const cats = CATEGORIES[state.sheet.type];
     if (!cats.some((c) => c.id === state.sheet.categoryId)) {
       state.sheet.categoryId = cats[0].id;
@@ -805,10 +946,15 @@
   function updateKeypadDisplay() {
     $('amountReadout').textContent = state.sheet.expr;
     const submitBtn = $('keypadSubmitBtn');
-    submitBtn.textContent = hasPendingOperator(state.sheet.expr) ? '=' : '保存';
+    if (state.sheet.saving) {
+      submitBtn.textContent = '同步中';
+    } else {
+      submitBtn.textContent = hasPendingOperator(state.sheet.expr) ? '=' : '保存';
+    }
   }
 
   function handleKeypadInput(key) {
+    if (state.sheet.saving) return;
     let expr = state.sheet.expr;
 
     if (key === 'clear') {
@@ -852,7 +998,6 @@
       return;
     }
 
-    // 获取当前正在输入的数字段
     const lastSeg = expr.split(/[+-]/).pop();
 
     if (key === '.') {
@@ -864,11 +1009,8 @@
       return;
     }
 
-    // 数字 0-9
     if (/^\d$/.test(key)) {
-      // 限制小数点后最多 2 位
       if (lastSeg.includes('.') && lastSeg.split('.')[1].length >= 2) return;
-      // 限制单段长度
       if (lastSeg.replace('.', '').length >= 9) return;
 
       if (expr === '0') {
@@ -883,7 +1025,8 @@
     }
   }
 
-  function submitTransaction() {
+  async function submitTransaction() {
+    if (!state.user || state.sheet.saving) return;
     const amount = evaluateExpr(state.sheet.expr);
     if (!amount || amount <= 0) {
       showToast('请输入大于 0 的金额');
@@ -892,54 +1035,94 @@
     const dateVal = $('txDateInput').value || formatDateStr(todayDate);
     const noteVal = $('txNoteInput').value.trim();
 
-    if (state.sheet.editingId) {
-      const idx = state.data.transactions.findIndex((t) => t.id === state.sheet.editingId);
-      if (idx !== -1) {
-        state.data.transactions[idx] = {
-          ...state.data.transactions[idx],
-          type: state.sheet.type,
-          categoryId: state.sheet.categoryId,
-          amount,
-          date: dateVal,
-          note: noteVal
-        };
+    state.sheet.saving = true;
+    updateKeypadDisplay();
+    setSyncState('syncing');
+
+    try {
+      if (state.sheet.editingId) {
+        const { data, error } = await sb
+          .from('transactions')
+          .update({
+            type: state.sheet.type,
+            category_id: state.sheet.categoryId,
+            amount,
+            tx_date: dateVal,
+            note: noteVal
+          })
+          .eq('id', state.sheet.editingId)
+          .eq('user_id', state.user.id)
+          .select('id, type, category_id, amount, tx_date, note, created_at')
+          .single();
+
+        if (error) throw error;
+        const updated = mapDbRowToTx(data);
+        const idx = state.data.transactions.findIndex((t) => t.id === updated.id);
+        if (idx !== -1) state.data.transactions[idx] = updated;
+        showToast('账单已更新并同步云端');
+      } else {
+        const { data, error } = await sb
+          .from('transactions')
+          .insert({
+            user_id: state.user.id,
+            type: state.sheet.type,
+            category_id: state.sheet.categoryId,
+            amount,
+            tx_date: dateVal,
+            note: noteVal
+          })
+          .select('id, type, category_id, amount, tx_date, note, created_at')
+          .single();
+
+        if (error) throw error;
+        state.data.transactions.unshift(mapDbRowToTx(data));
+        const [y, m] = dateVal.split('-').map(Number);
+        if (y && m) {
+          state.year = y;
+          state.month = m;
+        }
+        showToast('已记一笔并同步云端');
       }
-      showToast('账单已更新');
-    } else {
-      state.data.transactions.push({
-        id: genId(),
-        type: state.sheet.type,
-        categoryId: state.sheet.categoryId,
-        amount,
-        date: dateVal,
-        note: noteVal
-      });
-      // 如果记账日期是其他月份，自动切换过去方便查看
-      const [y, m] = dateVal.split('-').map(Number);
-      if (y && m) {
-        state.year = y;
-        state.month = m;
-      }
-      showToast('已记一笔');
+
+      setSyncState('idle');
+      closeTxSheet();
+      renderAll();
+    } catch (err) {
+      console.error('保存账单失败:', err);
+      setSyncState('error', err.message);
+      showToast('保存失败：' + (err.message || '请检查网络'));
+    } finally {
+      state.sheet.saving = false;
+      updateKeypadDisplay();
     }
-
-    saveData();
-    closeTxSheet();
-    renderAll();
   }
 
-  function deleteCurrentTransaction() {
-    if (!state.sheet.editingId) return;
-    state.data.transactions = state.data.transactions.filter(
-      (t) => t.id !== state.sheet.editingId
-    );
-    saveData();
-    closeTxSheet();
-    renderAll();
-    showToast('账单已删除');
+  async function deleteCurrentTransaction() {
+    if (!state.user || !state.sheet.editingId) return;
+    setSyncState('syncing');
+    try {
+      const { error } = await sb
+        .from('transactions')
+        .delete()
+        .eq('id', state.sheet.editingId)
+        .eq('user_id', state.user.id);
+
+      if (error) throw error;
+      state.data.transactions = state.data.transactions.filter(
+        (t) => t.id !== state.sheet.editingId
+      );
+      setSyncState('idle');
+      closeTxSheet();
+      renderAll();
+      showToast('已从云端删除该账单');
+    } catch (err) {
+      console.error('删除账单失败:', err);
+      setSyncState('error', err.message);
+      showToast('删除失败：' + (err.message || '请稍后重试'));
+    }
   }
 
-  // ===================== 预算弹窗 =====================
+  // ===================== 预算弹窗（实时写入云端） =====================
   function openBudgetModal(target = 'total') {
     state.budgetModalTarget = target;
     const input = $('budgetAmountInput');
@@ -967,24 +1150,114 @@
     setTimeout(() => input.focus(), 60);
   }
 
-  function saveBudgetModal(clear = false) {
-    const val = clear ? 0 : Math.max(0, Number($('budgetAmountInput').value) || 0);
-    if (state.budgetModalTarget === 'total') {
-      state.data.budgets.total = val;
-    } else {
-      if (val > 0) {
-        state.data.budgets.categories[state.budgetModalTarget] = val;
-      } else {
-        delete state.data.budgets.categories[state.budgetModalTarget];
-      }
+  async function saveBudgetsToCloud(newTotal, newCategories) {
+    if (!state.user) return;
+    setSyncState('syncing');
+    const { error } = await sb.from('user_budgets').upsert(
+      {
+        user_id: state.user.id,
+        total_budget: newTotal,
+        category_budgets: newCategories
+      },
+      { onConflict: 'user_id' }
+    );
+    if (error) {
+      setSyncState('error', error.message);
+      throw error;
     }
-    saveData();
-    $('budgetModalBackdrop').hidden = true;
-    renderAll();
-    showToast(val > 0 ? '预算已保存' : '已取消该预算');
+    state.data.budgets = { total: newTotal, categories: newCategories };
+    setSyncState('idle');
   }
 
-  // ===================== 导入导出 =====================
+  async function saveBudgetModal(clear = false) {
+    if (!state.user) return;
+    const val = clear ? 0 : Math.max(0, Number($('budgetAmountInput').value) || 0);
+    const nextTotal = state.budgetModalTarget === 'total' ? val : state.data.budgets.total;
+    const nextCats = { ...(state.data.budgets.categories || {}) };
+
+    if (state.budgetModalTarget !== 'total') {
+      if (val > 0) nextCats[state.budgetModalTarget] = val;
+      else delete nextCats[state.budgetModalTarget];
+    }
+
+    try {
+      await saveBudgetsToCloud(nextTotal, nextCats);
+      $('budgetModalBackdrop').hidden = true;
+      renderAll();
+      showToast(val > 0 ? '预算已更新并同步云端' : '已取消该预算');
+    } catch (err) {
+      showToast('保存预算失败：' + (err.message || '请稍后重试'));
+    }
+  }
+
+  // ===================== 示例数据、导入导出与清空（同步云端） =====================
+  function buildDemoPayload() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth() + 1;
+    const d = now.getDate();
+    const clampDay = (offset) => `${y}-${pad2(m)}-${pad2(Math.max(1, d - offset))}`;
+
+    const prevDate = new Date(y, m - 2, 15);
+    const py = prevDate.getFullYear();
+    const pm = prevDate.getMonth() + 1;
+    const prevDay = (day) => `${py}-${pad2(pm)}-${pad2(Math.min(day, getDaysInMonth(py, pm)))}`;
+
+    return {
+      transactions: [
+        { type: 'expense', category_id: 'food', amount: 36.5, tx_date: clampDay(0), note: '工作日午餐轻食沙拉' },
+        { type: 'expense', category_id: 'transport', amount: 6.0, tx_date: clampDay(0), note: '地铁通勤往返' },
+        { type: 'expense', category_id: 'food', amount: 18.0, tx_date: clampDay(1), note: '美式咖啡' },
+        { type: 'expense', category_id: 'shopping', amount: 199.0, tx_date: clampDay(1), note: '无线鼠标与鼠标垫' },
+        { type: 'income', category_id: 'salary', amount: 12500.0, tx_date: clampDay(2), note: '本月薪资入账' },
+        { type: 'expense', category_id: 'housing', amount: 2200.0, tx_date: clampDay(2), note: '房租与物业费' },
+        { type: 'expense', category_id: 'daily', amount: 68.8, tx_date: clampDay(3), note: '超市采购水果日用品' },
+        { type: 'expense', category_id: 'entertainment', amount: 98.0, tx_date: clampDay(4), note: '周末电影票两张' },
+        { type: 'expense', category_id: 'food', amount: 156.0, tx_date: clampDay(4), note: '朋友聚餐火锅' },
+        { type: 'income', category_id: 'invest', amount: 235.4, tx_date: clampDay(5), note: '稳健理财收益' },
+        { type: 'expense', category_id: 'study', amount: 79.0, tx_date: clampDay(6), note: '电子书与课程资料' },
+        { type: 'expense', category_id: 'clothing', amount: 289.0, tx_date: clampDay(8), note: '冬季保暖针织衫' },
+        { type: 'income', category_id: 'salary', amount: 12500.0, tx_date: prevDay(5), note: '上月工资' },
+        { type: 'expense', category_id: 'housing', amount: 2200.0, tx_date: prevDay(6), note: '房租' },
+        { type: 'expense', category_id: 'food', amount: 980.0, tx_date: prevDay(12), note: '餐饮消费汇总' },
+        { type: 'expense', category_id: 'shopping', amount: 460.0, tx_date: prevDay(18), note: '日常购物' }
+      ],
+      budgets: {
+        total: 4500,
+        categories: {
+          food: 1000,
+          shopping: 600,
+          entertainment: 300,
+          transport: 200
+        }
+      }
+    };
+  }
+
+  async function replaceCloudUserData(txRows, budgets) {
+    if (!state.user) return;
+    setSyncState('syncing');
+    const uid = state.user.id;
+    const delRes = await sb.from('transactions').delete().eq('user_id', uid);
+    if (delRes.error) throw delRes.error;
+
+    if (txRows.length > 0) {
+      const payload = txRows.map((r) => ({
+        user_id: uid,
+        type: r.type,
+        category_id: r.category_id,
+        amount: r.amount,
+        tx_date: r.tx_date,
+        note: r.note || ''
+      }));
+      const insRes = await sb.from('transactions').insert(payload);
+      if (insRes.error) throw insRes.error;
+    }
+
+    await saveBudgetsToCloud(Number(budgets?.total) || 0, budgets?.categories || {});
+    await loadUserData(true);
+  }
+
   function downloadFile(filename, content, mime) {
     const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
@@ -1018,7 +1291,7 @@
 
   function exportJson() {
     const payload = JSON.stringify(
-      { version: 1, exportedAt: new Date().toISOString(), ...state.data },
+      { version: 2, account: state.user?.email || '', exportedAt: new Date().toISOString(), ...state.data },
       null,
       2
     );
@@ -1027,26 +1300,28 @@
   }
 
   function handleImportJson(file) {
-    if (!file) return;
+    if (!file || !state.user) return;
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
         const parsed = JSON.parse(String(reader.result));
         if (!parsed || !Array.isArray(parsed.transactions)) {
-          throw new Error('格式无效');
+          throw new Error('备份文件格式不正确');
         }
-        state.data = {
-          transactions: parsed.transactions,
-          budgets: {
-            total: Number(parsed.budgets?.total) || 0,
-            categories: parsed.budgets?.categories || {}
-          }
-        };
-        saveData();
-        renderAll();
-        showToast(`成功恢复 ${parsed.transactions.length} 条账单`);
+        const rows = parsed.transactions
+          .filter((t) => t && (t.type === 'expense' || t.type === 'income') && Number(t.amount) > 0 && t.date)
+          .map((t) => ({
+            type: t.type,
+            category_id: t.categoryId || t.category_id || (t.type === 'expense' ? 'other_exp' : 'other_inc'),
+            amount: Number(t.amount),
+            tx_date: t.date,
+            note: t.note || ''
+          }));
+        await replaceCloudUserData(rows, parsed.budgets || { total: 0, categories: {} });
+        showToast(`已恢复 ${rows.length} 条账单到云端`);
       } catch (err) {
-        showToast('备份文件格式不正确');
+        setSyncState('error', err.message);
+        showToast('恢复失败：' + (err.message || '文件格式不正确'));
       }
     };
     reader.readAsText(file);
@@ -1083,6 +1358,43 @@
   }
 
   function bindEvents() {
+    // 登录/注册切换与提交
+    $('authModeToggle').addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn');
+      if (!btn) return;
+      state.authMode = btn.dataset.mode;
+      hideAuthMsg();
+      $('authModeToggle')
+        .querySelectorAll('.seg-btn')
+        .forEach((b) => b.classList.toggle('active', b === btn));
+      $('authSubmitBtn').textContent = state.authMode === 'login' ? '立即登录' : '注册并进入';
+      $('authPassword').autocomplete =
+        state.authMode === 'login' ? 'current-password' : 'new-password';
+    });
+    $('authForm').addEventListener('submit', handleAuthSubmit);
+
+    // 账户弹窗
+    $('accountBtn').addEventListener('click', () => ($('accountModalBackdrop').hidden = false));
+    $('closeAccountModalBtn').addEventListener('click', () => ($('accountModalBackdrop').hidden = true));
+    $('accountModalBackdrop').addEventListener('click', (e) => {
+      if (e.target === $('accountModalBackdrop')) $('accountModalBackdrop').hidden = true;
+    });
+    $('manualSyncBtn').addEventListener('click', async () => {
+      await loadUserData(false);
+    });
+    $('logoutBtn').addEventListener('click', async () => {
+      await sb.auth.signOut();
+      handleUserSignedOut();
+      showToast('已退出登录');
+    });
+
+    // 页面从后台切回前台时自动拉取云端最新数据
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && state.user) {
+        loadUserData(true);
+      }
+    });
+
     // 月份切换
     $('prevMonthBtn').addEventListener('click', () => shiftMonth(-1));
     $('nextMonthBtn').addEventListener('click', () => shiftMonth(1));
@@ -1134,10 +1446,8 @@
       switchView('home');
     });
 
-    // 首页预算条跳转
     $('homeBudgetPreview').addEventListener('click', () => switchView('budget'));
 
-    // 首页筛选胶囊
     $('homeFilterChips').addEventListener('click', (e) => {
       const btn = e.target.closest('.chip');
       if (!btn) return;
@@ -1148,7 +1458,6 @@
       renderHome();
     });
 
-    // 点击账单编辑
     $('txListContainer').addEventListener('click', (e) => {
       const item = e.target.closest('.tx-item');
       if (!item) return;
@@ -1156,7 +1465,6 @@
       if (tx) openTxSheet(tx);
     });
 
-    // 统计页切换
     $('statsTypeToggle').addEventListener('click', (e) => {
       const btn = e.target.closest('.seg-btn');
       if (!btn) return;
@@ -1181,7 +1489,6 @@
       renderStats();
     });
 
-    // 趋势柱状图点击高亮
     $('trendChartWrap').addEventListener('click', (e) => {
       const rect = e.target.closest('.trend-bar-rect');
       if (!rect) return;
@@ -1190,7 +1497,6 @@
       renderStats();
     });
 
-    // 环形图 / 图例点击高亮
     $('donutChartWrap').addEventListener('click', (e) => {
       const target = e.target.closest('[data-cat-id]');
       if (!target) return;
@@ -1199,7 +1505,7 @@
       renderStats();
     });
 
-    // 记一笔按钮与抽屉
+    // 记一笔抽屉
     $('openAddSheetBtn').addEventListener('click', () => openTxSheet(null));
     $('closeTxSheetBtn').addEventListener('click', closeTxSheet);
     $('txSheetBackdrop').addEventListener('click', (e) => {
@@ -1229,7 +1535,6 @@
 
     $('sheetDeleteBtn').addEventListener('click', deleteCurrentTransaction);
 
-    // 桌面端键盘快捷输入支持
     document.addEventListener('keydown', (e) => {
       if ($('txSheetBackdrop').hidden) return;
       if (document.activeElement === $('txNoteInput') || document.activeElement === $('txDateInput')) {
@@ -1253,7 +1558,7 @@
       }
     });
 
-    // 预算设置弹窗
+    // 预算弹窗
     $('editTotalBudgetBtn').addEventListener('click', () => openBudgetModal('total'));
     $('categoryBudgetList').addEventListener('click', (e) => {
       const row = e.target.closest('.cat-budget-row');
@@ -1287,20 +1592,27 @@
       if (e.target === $('resetModalBackdrop')) $('resetModalBackdrop').hidden = true;
     });
 
-    $('loadDemoDataBtn').addEventListener('click', () => {
-      state.data = createDemoData();
-      saveData();
-      $('resetModalBackdrop').hidden = true;
-      renderAll();
-      showToast('已恢复示例账单数据');
+    $('loadDemoDataBtn').addEventListener('click', async () => {
+      try {
+        const demo = buildDemoPayload();
+        await replaceCloudUserData(demo.transactions, demo.budgets);
+        $('resetModalBackdrop').hidden = true;
+        showToast('已将示例数据写入云端账户');
+      } catch (err) {
+        setSyncState('error', err.message);
+        showToast('写入失败：' + (err.message || '请稍后重试'));
+      }
     });
 
-    $('wipeAllDataBtn').addEventListener('click', () => {
-      state.data = { transactions: [], budgets: { total: 0, categories: {} } };
-      saveData();
-      $('resetModalBackdrop').hidden = true;
-      renderAll();
-      showToast('已清空全部数据');
+    $('wipeAllDataBtn').addEventListener('click', async () => {
+      try {
+        await replaceCloudUserData([], { total: 0, categories: {} });
+        $('resetModalBackdrop').hidden = true;
+        showToast('已清空当前账户的全部云端数据');
+      } catch (err) {
+        setSyncState('error', err.message);
+        showToast('清空失败：' + (err.message || '请稍后重试'));
+      }
     });
   }
 
@@ -1311,8 +1623,8 @@
   }
 
   // 启动应用
-  loadData();
   bindEvents();
   renderAll();
+  initAuth();
   registerSW();
 })();
